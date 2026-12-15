@@ -18,7 +18,11 @@ ApplicationWindow {
     Material.accent: theme.accent
     readonly property color accent: theme.accent
     readonly property color accentForeground: theme.foreground
-    readonly property int cornerRadius: theme.radius
+    // The chrome follows the [app] tokens of Omarchy's shell.toml, falling back
+    // to Hyprland's rounding when the theme ships no section.
+    readonly property int cornerRadius: theme.appRadius
+    // Panels that already draw a border take the theme's border width.
+    readonly property int chromeBorder: theme.appBorderWidth
     // Right-to-left languages mirror the window; the Translator sets the application's layout direction.
     // Popups don't inherit it, so each dialog's content and buttons opt in too.
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
@@ -246,7 +250,7 @@ ApplicationWindow {
         focus: true
         Material.roundedScale: win.cornerRadius
         Material.elevation: 0
-        background: Rectangle { color: win.surfaceColor; radius: win.cornerRadius; border.color: win.borderColor }
+        background: Rectangle { color: win.surfaceColor; radius: win.cornerRadius; border.width: win.chromeBorder; border.color: win.borderColor }
         Overlay.modal: Rectangle { color: "#99000000" }
         header: Label {
             text: dialog.title; color: win.textColor; font.pixelSize: 22
@@ -305,7 +309,7 @@ ApplicationWindow {
             Icon { visible: choice.enabled; path: win.icons.chevron; implicitWidth: 12; implicitHeight: 12; color: win.dimColor }
         }
         popup.width: Math.max(280, choice.width)
-        popup.background: Rectangle { color: win.surfaceColor; radius: win.cornerRadius; border.color: win.borderColor }
+        popup.background: Rectangle { color: win.surfaceColor; radius: win.cornerRadius; border.width: win.chromeBorder; border.color: win.borderColor }
         ToolTip {
             visible: choice.hovered && choice.currentText !== ""
             text: choice.detail !== "" ? choice.currentText + "\n" + choice.detail : choice.currentText

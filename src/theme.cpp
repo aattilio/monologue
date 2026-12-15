@@ -29,7 +29,13 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl) 
         const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
         if(code != 0 || status != QProcess::NormalExit || !value.isDouble() || value.toInt(-1) < 0) return;
         const int radius = value.toInt();
-        if(radius != m_radius) { m_radius = radius; emit changed(); }
+        if(radius != m_radius) {
+            m_radius = radius;
+            // While the theme ships no [app] section, the chrome follows the
+            // window corners as Hyprland reports them.
+            if(!m_shellAppSection) m_appRadius = radius;
+            emit changed();
+        }
     });
     m_roundingPoll.setInterval(1000);
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
@@ -73,6 +79,36 @@ QString Theme::contrastingColor(const QString &color) {
 }
 QString Theme::foreground() const { return contrastingColor(m_accent); }
 
+// The [app] section of an Omarchy shell.toml: the chrome tokens its Qt apps
+// share. Values may be quoted and may carry a trailing comment.
+void Theme::readAppChrome(const QString &shellConfig, bool *section, int *radius, int *borderWidth, bool *shadow) {
+    *section = false; *radius = -1; *borderWidth = -1; *shadow = true;
+    QFile file(shellConfig);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    bool inApp = false;
+    while (!file.atEnd()) {
+        QString line = QString::fromUtf8(file.readLine());
+        if (const qsizetype comment = line.indexOf('#'); comment >= 0) line.truncate(comment);
+        line = line.trimmed();
+        if (line.isEmpty()) continue;
+        if (line.startsWith('[')) { inApp = line.compare(QLatin1String("[app]"), Qt::CaseInsensitive) == 0; *section |= inApp; continue; }
+        if (!inApp) continue;
+        const qsizetype equals = line.indexOf('=');
+        if (equals < 0) continue;
+        const QString key = line.left(equals).trimmed();
+        QString value = line.mid(equals + 1).trimmed();
+        if (value.size() >= 2 && ((value.front() == '"' && value.back() == '"') || (value.front() == '\'' && value.back() == '\'')))
+            value = value.mid(1, value.size() - 2);
+        bool ok = false;
+        if (key == QLatin1String("radius")) { const int number = value.toInt(&ok); if (ok && number >= 0) *radius = number; }
+        else if (key == QLatin1String("border-width")) { const int number = value.toInt(&ok); if (ok && number >= 0) *borderWidth = number; }
+        else if (key == QLatin1String("shadow")) {
+            if (value == QLatin1String("false")) *shadow = false;
+            else if (value == QLatin1String("true")) *shadow = true;
+        }
+    }
+}
+
 void Theme::reload() {
     refreshRounding();
     const auto paths = m_watcher.files() + m_watcher.directories();
@@ -82,11 +118,28 @@ void Theme::reload() {
     QString ancestor = m_directory;
     while (!QFileInfo::exists(ancestor) && ancestor != "/") ancestor = QFileInfo(ancestor).absolutePath();
     QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
+                           m_directory + "/theme", m_directory + "/theme/colors.toml",
+                           m_directory + "/theme/shell.toml"};
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path)) m_watcher.addPath(path);
     const auto accent = readAccent(m_directory + "/theme/colors.toml");
     const bool light = readLight(m_directory + "/theme/colors.toml");
-    if (accent != m_accent || light != m_light) { m_accent = accent; m_light = light; emit changed(); }
+    // Chrome tokens from the staged shell.toml, the file a theme switch
+    // replaces. Without its [app] section the chrome keeps today's behavior:
+    // Hyprland's rounding, no border, and a shadow.
+    bool section = false;
+    int chromeRadius = -1, chromeBorder = -1;
+    bool chromeShadow = true;
+    readAppChrome(m_directory + "/theme/shell.toml", &section, &chromeRadius, &chromeBorder, &chromeShadow);
+    m_shellAppSection = section;
+    const int appRadius = section && chromeRadius >= 0 ? chromeRadius : m_radius;
+    const int appBorderWidth = section && chromeBorder >= 0 ? chromeBorder : 0;
+    const bool appShadow = section ? chromeShadow : true;
+    if(accent != m_accent || light != m_light || appRadius != m_appRadius
+       || appBorderWidth != m_appBorderWidth || appShadow != m_appShadow) {
+        m_accent = accent; m_light = light;
+        m_appRadius = appRadius; m_appBorderWidth = appBorderWidth; m_appShadow = appShadow;
+        emit changed();
+    }
 }

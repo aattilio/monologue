@@ -244,6 +244,32 @@ private slots:
         QVERIFY(write(response,"{\"int\":8}")); QTRY_COMPARE(theme.radius(),8);
         QVERIFY(write(response,"unavailable")); QTest::qWait(1200); QCOMPARE(theme.radius(),8);
     }
+    void appChromeTokens() {
+        QTemporaryDir d; QDir root(d.path()); root.mkpath("current/theme");
+        auto write=[](const QString &path,const QByteArray &data) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(data)==data.size(); };
+        QVERIFY(write(d.filePath("current/theme/colors.toml"),"accent = '#123456'\n"));
+        // The staged shell.toml's [app] section drives the chrome, quoted or
+        // bare, with or without a comment.
+        QVERIFY(write(d.filePath("current/theme/shell.toml"),
+                      "[bar]\nsize-horizontal = 26 # not chrome\n\n[app]\nradius = 2 # corners\n"
+                      "border-width = \"2\"\nshadow = false\n"));
+        const auto response=d.filePath("response.json"), command=d.filePath("hyprctl");
+        QVERIFY(write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(command,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+        QVERIFY(write(response,"{\"int\":6}"));
+        Theme theme(d.filePath("current"),nullptr,command);
+        QCOMPARE(theme.appRadius(),2); QCOMPARE(theme.appBorderWidth(),2); QVERIFY(!theme.appShadow());
+        // A section without a key leaves that token at its fallback.
+        QVERIFY(write(d.filePath("current/theme/shell.toml"),"[app]\nradius = 12\n"));
+        QTRY_COMPARE(theme.appRadius(),12); QCOMPARE(theme.appBorderWidth(),0); QVERIFY(theme.appShadow());
+        // Without the section the chrome follows Hyprland's rounding, read live.
+        QVERIFY(write(d.filePath("current/theme/shell.toml"),"[bar]\nsize-horizontal = 26\n"));
+        QTRY_COMPARE(theme.radius(),6);
+        QTRY_COMPARE(theme.appRadius(),6); QCOMPARE(theme.appBorderWidth(),0); QVERIFY(theme.appShadow());
+        // A theme switch brings the section back, live.
+        QVERIFY(write(d.filePath("current/theme/shell.toml"),"[app]\nradius = 0\nborder-width = 1\nshadow = false\n"));
+        QTRY_COMPARE(theme.appRadius(),0); QCOMPARE(theme.appBorderWidth(),1); QVERIFY(!theme.appShadow());
+    }
     void translatorFollowsTheLanguageFile() {
         QTemporaryDir dir;
         // A Translator sets the application's locale and direction; put them back however the test ends.
